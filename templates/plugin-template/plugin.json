@@ -1,0 +1,19 @@
+{
+  "name": "__PLUGIN_NAME__",
+  "displayName": "__DISPLAY_NAME__",
+  "description": "__DESCRIPTION__",
+  "version": "0.1.0",
+  "author": {
+    "name": "Yueyanc",
+    "url": "https://github.com/Yueyanc"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Yueyanc/yueyan-antigravity-plugin"
+  },
+  "suggestedPrompts": [
+    "Describe a starter prompt for __DISPLAY_NAME__",
+    "Describe a second common task",
+    "Describe a third workflow"
+  ]
+}

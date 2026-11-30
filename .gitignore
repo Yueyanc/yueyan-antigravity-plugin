@@ -1,0 +1,22 @@
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local secrets & env
+.env
+.env.*
+!.env.example
+
+# Build & dependencies (for plugins with MCP servers / scripts)
+node_modules/
+dist/
+build/
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.log
