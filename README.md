@@ -31,7 +31,7 @@ yueyan-antigravity-plugin/
 
 | Plugin | Description | Components |
 | :--- | :--- | :--- |
-| *(coming soon)* | Run `./scripts/new-plugin.sh <name>` to create the first plugin. | — |
+| [`yueyan-enhance`](./plugins/yueyan-enhance) | Lightweight UI enhancement: 12-language i18n, appearance & CSS customization, context window breakdown, generation speed, and dual-ring quota indicator (no heavy motion effects). | Sidecar (`sidecars/enhance`) |
 
 ## Installation
 

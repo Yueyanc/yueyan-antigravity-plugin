@@ -1,0 +1,20 @@
+{
+  "name": "yueyan-enhance",
+  "displayName": "Yueyan Enhance",
+  "version": "1.0.0",
+  "description": "Lightweight Antigravity UI enhancement: 12-language localization, appearance & CSS customization, context window breakdown, generation speed telemetry, and dual-ring quota indicator (no heavy motion effects).",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Yueyanc",
+    "url": "https://github.com/Yueyanc"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Yueyanc/yueyan-antigravity-plugin"
+  },
+  "suggestedPrompts": [
+    "Open Yueyan Enhance settings to customize language and fonts",
+    "Check current context window breakdown and generation speed",
+    "Inspect 5-hour and weekly quota usage"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "yueyan-enhance",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lightweight Antigravity UI enhancement plugin (i18n, appearance customization, context, speed, and dual-ring quota).",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}
