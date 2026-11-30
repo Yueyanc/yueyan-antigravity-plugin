@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { atomicWriteFile, getDataDir, getDevToolsPortFile } from './config.mjs';
+import { atomicWriteFile, getAntigravityUserDataDir, getDataDir, getDevToolsPortFile } from './config.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLIENT_SCRIPT_PATH = join(__dirname, 'client-inject.js');
@@ -119,7 +119,7 @@ export function relaunchMacWithDebugPort(dataDir = getDataDir()) {
   try {
     if (existsSync(stampPath)) {
       const prev = JSON.parse(readFileSync(stampPath, 'utf8'));
-      if (Date.now() - Number(prev.at || 0) < 45_000) {
+      if (Date.now() - Number(prev.at || 0) < 15_000) {
         return { ok: false, reason: 'cooldown' };
       }
     }
@@ -127,35 +127,46 @@ export function relaunchMacWithDebugPort(dataDir = getDataDir()) {
 
   atomicWriteFile(stampPath, JSON.stringify({ at: Date.now() }) + '\n');
 
+  const userDataDir = getAntigravityUserDataDir();
+  const lockFile = join(userDataDir, 'SingletonLock');
   const script = `
-    sleep 1
+    sleep 0.8
     osascript -e 'tell application "Antigravity" to quit' >/dev/null 2>&1 || true
-    for i in $(seq 1 20); do
-      pgrep -x "Antigravity" >/dev/null 2>&1 || break
-      sleep 0.3
+    for i in $(seq 1 40); do
+      if ! pgrep -x "Antigravity" >/dev/null 2>&1 && [ ! -e ${JSON.stringify(lockFile)} ]; then
+        break
+      fi
+      sleep 0.25
     done
-    open -a "/Applications/Antigravity.app" --args --remote-debugging-port=0
+    sleep 0.4
+    open -n -a "/Applications/Antigravity.app" --args --remote-debugging-port=0
   `;
   const child = spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' });
   child.unref();
   return { ok: true };
 }
 
-export function startCdpBridge({ apiOrigin, configStore, onStatus = () => {} }) {
+export function startCdpBridge({ configStore, buildStateForCid, onStatus = () => {} }) {
   const sessions = new Map();
   let stopped = false;
-  let connectedCount = 0;
   let lastError = '';
   let lastPort = null;
 
-  function buildBootstrapCode() {
-    const clientCode = readFileSync(CLIENT_SCRIPT_PATH, 'utf8');
-    return `
-      (function() {
-        window.__YUEYAN_ENHANCE_ORIGIN__ = ${JSON.stringify(apiOrigin)};
-        ${clientCode}
-      })();
-    `;
+  async function pushStateToClient(client) {
+    try {
+      const pathRes = await client.send('Runtime.evaluate', {
+        expression: 'location.pathname',
+        returnByValue: true
+      });
+      const pathname = String(pathRes?.result?.value || '');
+      const m = pathname.match(/\/c\/([a-zA-Z0-9_-]+)/);
+      const cid = m ? m[1] : '';
+      const state = await buildStateForCid(cid);
+      await client.send('Runtime.evaluate', {
+        expression: `window.__YUEYAN_ENHANCE__?.applyState?.(${JSON.stringify(state)})`,
+        returnByValue: false
+      });
+    } catch {}
   }
 
   async function attachTarget(target) {
@@ -163,33 +174,35 @@ export function startCdpBridge({ apiOrigin, configStore, onStatus = () => {} }) 
     try {
       const client = await connectWebSocketCdp(target.webSocketDebuggerUrl);
       sessions.set(target.id, client);
-      connectedCount = sessions.size;
       lastError = '';
       onStatus(`Connected to ${target.title || target.id}`);
 
       await client.send('Page.enable').catch(() => {});
       await client.send('Runtime.enable').catch(() => {});
 
-      const inject = async () => {
+      const injectAndSync = async () => {
         try {
+          const clientCode = readFileSync(CLIENT_SCRIPT_PATH, 'utf8');
           await client.send('Runtime.evaluate', {
-            expression: buildBootstrapCode(),
+            expression: clientCode,
             returnByValue: false
           });
-        } catch {}
+          await pushStateToClient(client);
+        } catch (err) {
+          onStatus(`Inject error: ${err.message}`);
+        }
       };
 
-      await inject();
+      await injectAndSync();
 
       client.onEvent(msg => {
         if (msg.method === 'Page.frameNavigated' && !msg.params?.frame?.parentId) {
-          setTimeout(() => void inject(), 300);
+          setTimeout(() => void injectAndSync(), 350);
         }
       });
 
       client.ws.addEventListener('close', () => {
         sessions.delete(target.id);
-        connectedCount = sessions.size;
       });
     } catch (err) {
       lastError = err.message;
@@ -199,10 +212,7 @@ export function startCdpBridge({ apiOrigin, configStore, onStatus = () => {} }) 
 
   async function pushRefreshToAll() {
     for (const client of sessions.values()) {
-      client.send('Runtime.evaluate', {
-        expression: 'window.__YUEYAN_ENHANCE__?.refresh?.()',
-        returnByValue: false
-      }).catch(() => {});
+      await pushStateToClient(client);
     }
   }
 
@@ -215,7 +225,7 @@ export function startCdpBridge({ apiOrigin, configStore, onStatus = () => {} }) 
     const info = readDebugPort();
     if (!info) {
       lastPort = null;
-      lastError = 'DevToolsActivePort not found (launch Antigravity with --remote-debugging-port=0)';
+      lastError = '未检测到 DevToolsActivePort，请点击上方按钮以增强模式重启 Antigravity';
       return;
     }
     lastPort = info.port;
@@ -225,12 +235,13 @@ export function startCdpBridge({ apiOrigin, configStore, onStatus = () => {} }) 
       for (const target of hubTargets) {
         await attachTarget(target);
       }
+      await pushRefreshToAll();
     } catch (err) {
       lastError = err.message;
     }
   }
 
-  const timer = setInterval(() => void poll(), 2500);
+  const timer = setInterval(() => void poll(), 3500);
   timer.unref?.();
   void poll();
 

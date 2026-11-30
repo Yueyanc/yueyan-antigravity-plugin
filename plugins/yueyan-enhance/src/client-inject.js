@@ -1,11 +1,7 @@
 (() => {
-  if (window.__YUEYAN_ENHANCE__?.version === '1.0.0') {
-    window.__YUEYAN_ENHANCE__.refresh();
+  if (window.__YUEYAN_ENHANCE__?.version === '1.1.0') {
     return;
   }
-
-  const ORIGIN = window.__YUEYAN_ENHANCE_ORIGIN__;
-  if (!ORIGIN) return;
 
   const STYLE_ID = 'yueyan-enhance-style';
   const CUSTOM_CSS_ID = 'yueyan-enhance-custom-css';
@@ -408,23 +404,17 @@
     });
   }
 
-  async function refresh() {
-    try {
-      const cid = getConversationIdFromLocation();
-      const res = await fetch(`${ORIGIN}/api/state?cid=${encodeURIComponent(cid)}`, { cache: 'no-store' });
-      if (!res.ok) return;
-      currentState = await res.json();
-      dict = currentState.dictionary || {};
-      applyAppearance(currentState.settings, currentState.customCss);
-      if (currentState.settings?.enabled) {
-        translateTree(document.body);
-        startI18nObserver();
-      }
-      renderHud();
-    } catch {}
+  function applyState(state) {
+    if (!state || typeof state !== 'object') return;
+    currentState = state;
+    dict = state.dictionary || {};
+    applyAppearance(state.settings, state.customCss);
+    if (state.settings?.enabled) {
+      translateTree(document.body);
+      startI18nObserver();
+    }
+    renderHud();
   }
 
-  window.__YUEYAN_ENHANCE__ = { version: '1.0.0', refresh };
-  void refresh();
-  pollTimer = setInterval(() => void refresh(), 5000);
+  window.__YUEYAN_ENHANCE__ = { version: '1.1.0', applyState };
 })();
