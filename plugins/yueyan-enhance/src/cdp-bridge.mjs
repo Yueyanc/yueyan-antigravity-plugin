@@ -147,20 +147,22 @@ export function relaunchMacWithDebugPort(dataDir = getDataDir()) {
 
   atomicWriteFile(stampPath, JSON.stringify({ at: Date.now() }) + '\n');
 
-  const userDataDir = getAntigravityUserDataDir();
-  const lockFile = join(userDataDir, 'SingletonLock');
-  const script = `
-    sleep 0.6
-    osascript -e 'tell application "Antigravity" to quit' >/dev/null 2>&1 || true
-    for i in $(seq 1 40); do
-      if ! pgrep -x "Antigravity" >/dev/null 2>&1 && [ ! -e ${JSON.stringify(lockFile)} ]; then
-        break
-      fi
-      sleep 0.25
-    done
-    sleep 0.4
-    /usr/bin/open -a "/Applications/Antigravity.app" --args --remote-debugging-port=0
-  `;
+  const appPath = '/Applications/Antigravity.app';
+  const script = [
+    "trap '' HUP TERM",
+    `APP=${JSON.stringify(appPath)}`,
+    'bundle_pids() { /bin/ps -axo pid=,args= | /usr/bin/awk -v self="$$" -v p="$1" \'{ pid=$1; sub(/^ *[0-9]+ +/, ""); if (pid != self && index($0, p) == 1) print pid }\'; }',
+    'bundle_alive() { /bin/ps -axo pid=,args= | /usr/bin/awk -v self="$$" -v p="$APP/Contents/" \'{ pid=$1; sub(/^ *[0-9]+ +/, ""); if (pid != self && index($0, p) == 1) found=1 } END { exit !found }\'; }',
+    'sleep 0.4',
+    'main_pids=$(bundle_pids "$APP/Contents/MacOS/")',
+    'if [ -n "$main_pids" ]; then kill -TERM $main_pids >/dev/null 2>&1 || true; fi',
+    'i=0; while [ $i -lt 40 ] && bundle_alive; do sleep 0.25; i=$((i+1)); done',
+    'pids=$(bundle_pids "$APP/Contents/")',
+    'if [ -n "$pids" ]; then kill -TERM $pids >/dev/null 2>&1 || true; i=0; while [ $i -lt 8 ] && bundle_alive; do sleep 0.25; i=$((i+1)); done; pids=$(bundle_pids "$APP/Contents/"); if [ -n "$pids" ]; then kill -KILL $pids >/dev/null 2>&1 || true; i=0; while [ $i -lt 15 ] && bundle_alive; do sleep 0.2; i=$((i+1)); done; fi; fi',
+    'sleep 1.0',
+    '/usr/bin/open -a "$APP" --args --remote-debugging-port=0 >/dev/null 2>&1'
+  ].join('\n');
+
   const child = spawn('/bin/sh', ['-c', script], {
     detached: true,
     stdio: 'ignore',
