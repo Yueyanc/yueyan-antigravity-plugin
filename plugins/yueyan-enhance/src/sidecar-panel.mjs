@@ -223,7 +223,12 @@ setInterval(loadState, 4000);
 }
 
 export async function startSidecarServer({ configStore, quotaService, getTelemetry, getCdpStatus, onRelaunch }) {
-  const requestedPort = Number(process.env.PORT || process.env.SIDECAR_PORT || 0);
+  const requestedPort = Number(
+    process.env.ANTIGRAVITY_SIDECAR_WEB_PORT ||
+    process.env.PORT ||
+    process.env.SIDECAR_PORT ||
+    0
+  );
 
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
