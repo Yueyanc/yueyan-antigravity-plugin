@@ -172,24 +172,39 @@ export function relaunchMacWithDebugPort(dataDir = getDataDir()) {
   return { ok: true };
 }
 
-export function startCdpBridge({ configStore, buildStateForCid, onStatus = () => {} }) {
+export function startCdpBridge({ configStore, buildConfigPayload, buildMetricsPayload, onStatus = () => {} }) {
   const sessions = new Map();
   let stopped = false;
   let lastError = '';
   let lastPort = null;
+  let configVersion = 1;
+  let everConnected = false;
+  let missingPortPolls = 0;
+  let autoRelaunchTriggered = false;
 
-  async function pushStateToClient(client) {
+  async function pushConfigToClient(entry) {
     try {
-      const pathRes = await client.send('Runtime.evaluate', {
+      const cfg = buildConfigPayload();
+      await entry.client.send('Runtime.evaluate', {
+        expression: `window.__YUEYAN_ENHANCE__?.applyConfig?.(${JSON.stringify(cfg)})`,
+        returnByValue: false
+      });
+      entry.configVersion = configVersion;
+    } catch {}
+  }
+
+  async function pushMetricsToClient(entry) {
+    try {
+      const pathRes = await entry.client.send('Runtime.evaluate', {
         expression: 'location.pathname',
         returnByValue: true
       });
       const pathname = String(pathRes?.result?.value || '');
       const m = pathname.match(/\/c\/([a-zA-Z0-9_-]+)/);
       const cid = m ? m[1] : '';
-      const state = await buildStateForCid(cid);
-      await client.send('Runtime.evaluate', {
-        expression: `window.__YUEYAN_ENHANCE__?.applyState?.(${JSON.stringify(state)})`,
+      const metrics = await buildMetricsPayload(cid);
+      await entry.client.send('Runtime.evaluate', {
+        expression: `window.__YUEYAN_ENHANCE__?.applyMetrics?.(${JSON.stringify(metrics)})`,
         returnByValue: false
       });
     } catch {}
@@ -199,7 +214,10 @@ export function startCdpBridge({ configStore, buildStateForCid, onStatus = () =>
     if (sessions.has(target.id) || !target.webSocketDebuggerUrl) return;
     try {
       const client = await connectWebSocketCdp(target.webSocketDebuggerUrl);
-      sessions.set(target.id, client);
+      const entry = { client, configVersion: 0 };
+      sessions.set(target.id, entry);
+      everConnected = true;
+      missingPortPolls = 0;
       lastError = '';
       onStatus(`Connected to ${target.title || target.id}`);
 
@@ -213,7 +231,8 @@ export function startCdpBridge({ configStore, buildStateForCid, onStatus = () =>
             expression: clientCode,
             returnByValue: false
           });
-          await pushStateToClient(client);
+          await pushConfigToClient(entry);
+          await pushMetricsToClient(entry);
         } catch (err) {
           onStatus(`Inject error: ${err.message}`);
         }
@@ -236,14 +255,24 @@ export function startCdpBridge({ configStore, buildStateForCid, onStatus = () =>
     }
   }
 
-  async function pushRefreshToAll() {
-    for (const client of sessions.values()) {
-      await pushStateToClient(client);
+  async function pushConfigToAll() {
+    configVersion++;
+    for (const entry of sessions.values()) {
+      await pushConfigToClient(entry);
+    }
+  }
+
+  async function pushMetricsToAll() {
+    for (const entry of sessions.values()) {
+      if (entry.configVersion !== configVersion) {
+        await pushConfigToClient(entry);
+      }
+      await pushMetricsToClient(entry);
     }
   }
 
   const unsubscribe = configStore.subscribe(() => {
-    void pushRefreshToAll();
+    void pushConfigToAll();
   });
 
   async function poll() {
@@ -252,6 +281,20 @@ export function startCdpBridge({ configStore, buildStateForCid, onStatus = () =>
     if (!info) {
       lastPort = null;
       lastError = '未检测到 DevToolsActivePort，请点击上方按钮以增强模式重启 Antigravity';
+      missingPortPolls++;
+      const cur = configStore.get();
+      if (
+        process.platform === 'darwin' &&
+        cur.enabled !== false &&
+        cur.macAutoRelaunch !== false &&
+        !everConnected &&
+        !autoRelaunchTriggered &&
+        missingPortPolls >= 2
+      ) {
+        autoRelaunchTriggered = true;
+        const res = relaunchMacWithDebugPort(configStore.dataDir);
+        onStatus(`macOS cold-start auto-relaunch: ${JSON.stringify(res)}`);
+      }
       return;
     }
     lastPort = info.port;
@@ -261,13 +304,13 @@ export function startCdpBridge({ configStore, buildStateForCid, onStatus = () =>
       for (const target of hubTargets) {
         await attachTarget(target);
       }
-      await pushRefreshToAll();
+      await pushMetricsToAll();
     } catch (err) {
       lastError = err.message;
     }
   }
 
-  const timer = setInterval(() => void poll(), 3500);
+  const timer = setInterval(() => void poll(), 4000);
   timer.unref?.();
   void poll();
 
@@ -280,12 +323,12 @@ export function startCdpBridge({ configStore, buildStateForCid, onStatus = () =>
         error: sessions.size > 0 ? '' : lastError
       };
     },
-    pushRefresh: pushRefreshToAll,
+    pushRefresh: pushConfigToAll,
     stop() {
       stopped = true;
       clearInterval(timer);
       unsubscribe();
-      for (const client of sessions.values()) client.close();
+      for (const entry of sessions.values()) entry.client.close();
       sessions.clear();
     }
   };

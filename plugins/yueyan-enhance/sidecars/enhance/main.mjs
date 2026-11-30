@@ -10,18 +10,19 @@ const quotaService = createQuotaService(configStore.dataDir);
 
 let bridge = null;
 
-async function buildStateForCid(cid = '') {
+function buildConfigPayload() {
   const settings = configStore.get();
-  const telemetry = readSessionTelemetry(cid);
-  const quota = await quotaService.getQuota();
-  const dictionary = getDictionary(settings.language, configStore.getCustomI18n());
   return {
     settings,
     customCss: configStore.getCustomCss(),
-    dictionary,
-    telemetry,
-    quota
+    dictionary: getDictionary(settings.language, configStore.getCustomI18n())
   };
+}
+
+async function buildMetricsPayload(cid = '') {
+  const telemetry = readSessionTelemetry(cid);
+  const quota = await quotaService.getQuota();
+  return { telemetry, quota };
 }
 
 const server = await startSidecarServer({
@@ -36,7 +37,8 @@ console.log(`[yueyan-enhance] Sidecar HTTP listening on ${server.origin}`);
 
 bridge = startCdpBridge({
   configStore,
-  buildStateForCid,
+  buildConfigPayload,
+  buildMetricsPayload,
   onStatus: msg => console.log(`[yueyan-enhance] ${msg}`)
 });
 

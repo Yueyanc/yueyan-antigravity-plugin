@@ -1,6 +1,9 @@
 (() => {
-  if (window.__YUEYAN_ENHANCE__?.version === '1.2.0') {
+  if (window.__YUEYAN_ENHANCE__?.version === '1.3.0') {
     return;
+  }
+  if (window.__YUEYAN_ENHANCE__?.dispose) {
+    try { window.__YUEYAN_ENHANCE__.dispose(); } catch {}
   }
 
   const STYLE_ID = 'yueyan-enhance-style';
@@ -19,10 +22,11 @@
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'PRE', 'KBD', 'SAMP', 'SVG', 'CANVAS', 'TEXTAREA']);
   const SKIP_SELECTOR = '[data-yueyan-hud], .monaco-editor, .xterm, [contenteditable="true"], .prose, [data-testid="markdown-content"]';
 
-  let currentState = null;
+  let currentState = { settings: null, customCss: '', telemetry: {}, quota: {} };
   let dict = {};
   let observer = null;
-  let pollTimer = null;
+  let flushTimer = null;
+  const pendingRoots = new Set();
   let activePopover = '';
   const originalTextMap = new WeakMap();
 
@@ -274,34 +278,71 @@
     }
   }
 
-  function translateTree(root) {
+  function translateTree(root, maxNodes = 2500) {
     if (!root || !currentState?.settings?.enabled) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let node;
+    let count = 0;
     while ((node = walker.nextNode())) {
       translateTextNode(node);
+      if (++count >= maxNodes) break;
     }
     if (root.querySelectorAll) {
-      root.querySelectorAll('[placeholder],[title],[aria-label]').forEach(translateElementAttributes);
+      let attrCount = 0;
+      for (const el of root.querySelectorAll('[placeholder],[title],[aria-label]')) {
+        translateElementAttributes(el);
+        if (++attrCount >= 400) break;
+      }
     }
   }
 
+  function withObserverPaused(fn) {
+    if (observer) observer.disconnect();
+    try {
+      fn();
+    } finally {
+      if (observer && document.body && currentState?.settings?.enabled) {
+        observer.observe(document.body, { childList: true, subtree: true });
+      }
+    }
+  }
+
+  function scheduleFlush() {
+    if (flushTimer) return;
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      if (!pendingRoots.size || !currentState?.settings?.enabled) {
+        pendingRoots.clear();
+        return;
+      }
+      const batch = Array.from(pendingRoots).slice(0, 60);
+      pendingRoots.clear();
+      withObserverPaused(() => {
+        for (const node of batch) {
+          if (!node?.isConnected) continue;
+          if (node.nodeType === Node.TEXT_NODE) translateTextNode(node);
+          else if (node.nodeType === Node.ELEMENT_NODE) translateTree(node, 400);
+        }
+      });
+    }, 120);
+  }
+
   function startI18nObserver() {
-    if (observer) return;
+    if (observer || !document.body) return;
     observer = new MutationObserver(mutations => {
       if (!currentState?.settings?.enabled) return;
       for (const m of mutations) {
-        if (m.type === 'characterData' && m.target) {
-          translateTextNode(m.target);
-        } else if (m.type === 'childList') {
+        if (m.type === 'childList') {
           for (const added of m.addedNodes) {
-            if (added.nodeType === Node.TEXT_NODE) translateTextNode(added);
-            else if (added.nodeType === Node.ELEMENT_NODE) translateTree(added);
+            if (added.nodeType === Node.ELEMENT_NODE || added.nodeType === Node.TEXT_NODE) {
+              if (!shouldSkipNode(added)) pendingRoots.add(added);
+            }
           }
         }
       }
+      if (pendingRoots.size) scheduleFlush();
     });
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   function ringSvg(percent, color, size = 16) {
@@ -438,17 +479,33 @@
     });
   }
 
-  function applyState(state) {
-    if (!state || typeof state !== 'object') return;
-    currentState = state;
-    dict = state.dictionary || {};
-    applyAppearance(state.settings, state.customCss);
-    if (state.settings?.enabled) {
-      translateTree(document.body);
+  function applyConfig(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    currentState.settings = cfg.settings;
+    currentState.customCss = cfg.customCss || '';
+    dict = cfg.dictionary || {};
+    applyAppearance(cfg.settings, cfg.customCss);
+    if (cfg.settings?.enabled) {
       startI18nObserver();
+      withObserverPaused(() => translateTree(document.body, 3000));
+    } else if (observer) {
+      observer.disconnect();
     }
     renderHud();
   }
 
-  window.__YUEYAN_ENHANCE__ = { version: '1.2.0', applyState };
+  function applyMetrics(metrics) {
+    if (!metrics || typeof metrics !== 'object') return;
+    currentState.telemetry = metrics.telemetry || {};
+    currentState.quota = metrics.quota || {};
+    renderHud();
+  }
+
+  function dispose() {
+    if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+    if (observer) { observer.disconnect(); observer = null; }
+    pendingRoots.clear();
+  }
+
+  window.__YUEYAN_ENHANCE__ = { version: '1.3.0', applyConfig, applyMetrics, dispose };
 })();

@@ -81,6 +81,13 @@ function renderPanelHtml() {
       </div>
       <button id="btn-relaunch">一键重启挂载</button>
     </div>
+    <div class="row">
+      <div class="label">
+        <span>macOS 冷启动自动挂载</span>
+        <span class="hint">普通图标打开后自动带调试端口重开一次（防重启丢失汉化）</span>
+      </div>
+      <input type="checkbox" id="s-macAutoRelaunch" />
+    </div>
   </div>
 
   <div class="card">
@@ -170,6 +177,7 @@ async function loadState() {
   $('s-contextRing').checked = !!s.contextRing;
   $('s-speedStats').checked = !!s.speedStats;
   $('s-dualQuotaRing').checked = !!s.dualQuotaRing;
+  $('s-macAutoRelaunch').checked = s.macAutoRelaunch !== false;
 
   const cdp = data.cdp || {};
   $('cdp-dot').className = cdp.connected ? 'dot ok' : 'dot';
@@ -187,7 +195,7 @@ async function savePatch(patch) {
   });
 }
 
-for (const key of ['enabled', 'compact', 'userBubbleTint', 'customCssEnabled', 'contextRing', 'speedStats', 'dualQuotaRing']) {
+for (const key of ['enabled', 'compact', 'userBubbleTint', 'customCssEnabled', 'contextRing', 'speedStats', 'dualQuotaRing', 'macAutoRelaunch']) {
   $('s-' + key).addEventListener('change', e => savePatch({ [key]: e.target.checked }));
 }
 $('s-language').addEventListener('change', e => savePatch({ language: e.target.value }));
