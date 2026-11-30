@@ -1,5 +1,5 @@
 (() => {
-  if (window.__YUEYAN_ENHANCE__?.version === '1.1.0') {
+  if (window.__YUEYAN_ENHANCE__?.version === '1.2.0') {
     return;
   }
 
@@ -207,6 +207,40 @@
     return false;
   }
 
+  const DYNAMIC_ZH_RULES = [
+    [/^(\d+)\s+files?\s+changed$/i, (_, n) => `${n} 个文件变更`],
+    [/^(\d+)\s*s\s+ago$/i, (_, n) => `${n} 秒前`],
+    [/^(\d+)\s*m\s+ago$/i, (_, n) => `${n} 分钟前`],
+    [/^(\d+)\s*h\s+ago$/i, (_, n) => `${n} 小时前`],
+    [/^(\d+)\s*d\s+ago$/i, (_, n) => `${n} 天前`],
+    [/^(\d+)\s*w\s+ago$/i, (_, n) => `${n} 周前`],
+    [/^Thought for (\d+)\s*s(?:ec(?:ond)?s?)?$/i, (_, n) => `思考了 ${n} 秒`],
+    [/^Thought for (\d+)\s*m(?:in(?:ute)?s?)?$/i, (_, n) => `思考了 ${n} 分钟`],
+    [/^(\d+)\s+steps?$/i, (_, n) => `${n} 个步骤`],
+    [/^(\d+)\s+tasks?\s+done$/i, (_, n) => `已完成 ${n} 项任务`],
+    [/^Edited (\d+) files?$/i, (_, n) => `已编辑 ${n} 个文件`],
+    [/^Read (\d+) files?$/i, (_, n) => `已读取 ${n} 个文件`],
+    [/^Ran (\d+) commands?$/i, (_, n) => `已运行 ${n} 条命令`],
+    [/^Searched (\d+) times?$/i, (_, n) => `已搜索 ${n} 次`],
+    [/^(\d+)\s+results?$/i, (_, n) => `${n} 条结果`],
+    [/^(\d+)\s+changes?$/i, (_, n) => `${n} 处变更`]
+  ];
+
+  function lookupTranslation(trimmed) {
+    if (!trimmed) return '';
+    if (dict[trimmed]) return dict[trimmed];
+    const collapsed = trimmed.replace(/\s+/g, ' ');
+    if (collapsed !== trimmed && dict[collapsed]) return dict[collapsed];
+    const lang = currentState?.settings?.language || 'zh-CN';
+    if (lang === 'zh-CN' || lang === 'zh-TW') {
+      for (const [re, fmt] of DYNAMIC_ZH_RULES) {
+        const m = collapsed.match(re);
+        if (m) return fmt(...m);
+      }
+    }
+    return '';
+  }
+
   function translateTextNode(node) {
     if (shouldSkipNode(node)) return;
     if (!originalTextMap.has(node)) {
@@ -216,7 +250,7 @@
     const trimmed = raw.trim();
     if (!trimmed) return;
 
-    const translated = dict[trimmed];
+    const translated = lookupTranslation(trimmed);
     if (translated) {
       const lead = raw.slice(0, raw.indexOf(trimmed));
       const trail = raw.slice(raw.indexOf(trimmed) + trimmed.length);
@@ -235,7 +269,7 @@
       const origKey = `data-ye-orig-${attr}`;
       if (!el.hasAttribute(origKey)) el.setAttribute(origKey, val);
       const orig = el.getAttribute(origKey);
-      const next = dict[orig?.trim()] || orig;
+      const next = lookupTranslation(orig?.trim() || '') || orig;
       if (next && val !== next) el.setAttribute(attr, next);
     }
   }
@@ -416,5 +450,5 @@
     renderHud();
   }
 
-  window.__YUEYAN_ENHANCE__ = { version: '1.1.0', applyState };
+  window.__YUEYAN_ENHANCE__ = { version: '1.2.0', applyState };
 })();

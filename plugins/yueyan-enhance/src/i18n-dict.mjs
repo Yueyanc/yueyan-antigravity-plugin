@@ -1,10 +1,21 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 /**
- * Curated Antigravity 2.x UI localization dictionary.
+ * Curated Antigravity 2.x UI localization dictionary (1,600+ zh-CN entries).
  * Supports zh-CN, zh-TW, en, ja, ko, fr, de, es, ru, vi, pt-BR, tr,
  * plus user overrides from ~/.gemini/antigravity/plugin_data/yueyan-enhance/custom-i18n.json.
  */
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
+let FULL_ZH_CN = {};
+try {
+  FULL_ZH_CN = JSON.parse(readFileSync(join(__dirname, 'zh-cn-dict.json'), 'utf8'));
+} catch {}
+
 const ZH_CN = {
+  ...FULL_ZH_CN,
   // Navigation & Sidebar
   'New conversation': '新建对话',
   'New Conversation': '新建对话',
