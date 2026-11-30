@@ -113,6 +113,26 @@ function connectWebSocketCdp(wsUrl) {
   });
 }
 
+const SCRUB_ENV_EXACT = new Set([
+  'ELECTRON_RUN_AS_NODE',
+  'NODE_OPTIONS',
+  'NODE_USE_ENV_PROXY',
+  'ANTIGRAVITY_LS_ADDRESS',
+  'ANTIGRAVITY_CSRF_TOKEN',
+  'ANTIGRAVITY_AGENTAPI_EXE'
+]);
+
+function buildCleanLaunchEnv() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    const upper = key.toUpperCase();
+    if (SCRUB_ENV_EXACT.has(upper) || upper.startsWith('ANTIGRAVITY_SIDECAR_')) {
+      delete env[key];
+    }
+  }
+  return env;
+}
+
 export function relaunchMacWithDebugPort(dataDir = getDataDir()) {
   if (process.platform !== 'darwin') return { ok: false, reason: 'not-macos' };
   const stampPath = join(dataDir, 'last-relaunch.json');
@@ -130,7 +150,7 @@ export function relaunchMacWithDebugPort(dataDir = getDataDir()) {
   const userDataDir = getAntigravityUserDataDir();
   const lockFile = join(userDataDir, 'SingletonLock');
   const script = `
-    sleep 0.8
+    sleep 0.6
     osascript -e 'tell application "Antigravity" to quit' >/dev/null 2>&1 || true
     for i in $(seq 1 40); do
       if ! pgrep -x "Antigravity" >/dev/null 2>&1 && [ ! -e ${JSON.stringify(lockFile)} ]; then
@@ -139,9 +159,13 @@ export function relaunchMacWithDebugPort(dataDir = getDataDir()) {
       sleep 0.25
     done
     sleep 0.4
-    open -n -a "/Applications/Antigravity.app" --args --remote-debugging-port=0
+    /usr/bin/open -a "/Applications/Antigravity.app" --args --remote-debugging-port=0
   `;
-  const child = spawn('/bin/sh', ['-c', script], { detached: true, stdio: 'ignore' });
+  const child = spawn('/bin/sh', ['-c', script], {
+    detached: true,
+    stdio: 'ignore',
+    env: buildCleanLaunchEnv()
+  });
   child.unref();
   return { ok: true };
 }
