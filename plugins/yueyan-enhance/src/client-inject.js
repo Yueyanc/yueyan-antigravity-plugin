@@ -1,5 +1,5 @@
 (() => {
-  if (window.__YUEYAN_ENHANCE__?.version === '1.3.0') {
+  if (window.__YUEYAN_ENHANCE__?.version === '1.4.0') {
     return;
   }
   if (window.__YUEYAN_ENHANCE__?.dispose) {
@@ -9,6 +9,7 @@
   const STYLE_ID = 'yueyan-enhance-style';
   const CUSTOM_CSS_ID = 'yueyan-enhance-custom-css';
   const HUD_ID = 'yueyan-enhance-hud';
+  const MAX_CACHE = 6000;
 
   const BUBBLE_COLORS = {
     accent: '#2F75C3',
@@ -19,22 +20,77 @@
     plum: '#7C3AED'
   };
 
-  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'PRE', 'KBD', 'SAMP', 'SVG', 'CANVAS', 'TEXTAREA']);
-  const SKIP_SELECTOR = '[data-yueyan-hud], .monaco-editor, .xterm, [contenteditable="true"], .prose, [data-testid="markdown-content"]';
+  const SKIP_TAGS = new Set([
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'PRE', 'KBD', 'SAMP', 'VAR', 'SVG', 'MATH', 'CANVAS', 'INPUT', 'TEXTAREA'
+  ]);
+  const PROTECTED_CONTAINER_SELECTOR = [
+    '[data-yueyan-hud]',
+    '.monaco-editor',
+    '.monaco-diff-editor',
+    '.xterm',
+    '[data-lexical-editor="true"]',
+    '[data-testid="user-message-content"]',
+    '[data-testid="markdown-content"]',
+    '.prose',
+    '.markdown-body'
+  ].join(', ');
 
-  let currentState = { settings: null, customCss: '', telemetry: {}, quota: {} };
+  const ALLOW_OVERRIDE_SELECTOR = [
+    'button[data-testid="thinking-collapsible-trigger"]',
+    '[data-testid="queued-decorators"]',
+    '[data-testid="user-message-actions"]'
+  ].join(', ');
+
+  const ENGLISH_MONTHS = {
+    january: 1, jan: 1, february: 2, feb: 2, march: 3, mar: 3, april: 4, apr: 4,
+    may: 5, june: 6, jun: 6, july: 7, jul: 7, august: 8, aug: 8,
+    september: 9, sep: 9, sept: 9, october: 10, oct: 10, november: 11, nov: 11, december: 12, dec: 12
+  };
+
+  let currentState = { settings: null, customCss: '', telemetry: {}, quota: {}, showHud: true };
   let dict = {};
+  let lowerDict = new Map();
+  const transCache = new Map();
   let observer = null;
   let flushTimer = null;
   const pendingRoots = new Set();
   let activePopover = '';
   const originalTextMap = new WeakMap();
 
+  function rebuildDictionary(nextDict) {
+    dict = nextDict && typeof nextDict === 'object' ? nextDict : {};
+    lowerDict = new Map();
+    transCache.clear();
+    for (const [k, v] of Object.entries(dict)) {
+      const lk = k.toLowerCase();
+      if (!lowerDict.has(lk)) lowerDict.set(lk, v);
+    }
+  }
+
+  function cacheSet(key, val) {
+    if (transCache.size >= MAX_CACHE) {
+      const first = transCache.keys().next().value;
+      if (first !== undefined) transCache.delete(first);
+    }
+    transCache.set(key, val);
+  }
+
   function formatTokens(n) {
     const v = Number(n) || 0;
     if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
     if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
     return String(v);
+  }
+
+  function formatDurationCn(str) {
+    return String(str || '').trim()
+      .replace(/^<\s*1\s*m(?:in(?:ute)?s?)?$/i, '不到 1 分钟')
+      .replace(/(\d+)\s*d(?:ays?)?\b/gi, '$1 天 ')
+      .replace(/(\d+)\s*h(?:(?:ou)?rs?)?\b/gi, '$1 小时 ')
+      .replace(/(\d+)\s*m(?:in(?:ute)?s?)?\b(?!\s*o)/gi, '$1 分钟 ')
+      .replace(/(\d+)\s*s(?:ec(?:ond)?s?)?\b/gi, '$1 秒 ')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   function formatResetTime(iso) {
@@ -45,11 +101,6 @@
     const hrs = Math.floor(mins / 60);
     const remMins = mins % 60;
     return hrs > 0 ? `${hrs}h ${remMins}m` : `${remMins}m`;
-  }
-
-  function getConversationIdFromLocation() {
-    const m = location.pathname.match(/\/c\/([a-zA-Z0-9_-]+)/);
-    return m ? m[1] : '';
   }
 
   function hexToRgba(hex, alpha) {
@@ -95,9 +146,7 @@
     }
 
     if (settings.customFontWeight > 0) {
-      rules.push(`
-        body { font-weight: ${settings.customFontWeight}; }
-      `);
+      rules.push(`body { font-weight: ${settings.customFontWeight}; }`);
     }
 
     if (settings.userBubbleTint) {
@@ -115,7 +164,6 @@
       `);
     }
 
-    // HUD styling (clean, static, zero motion effects)
     rules.push(`
       #${HUD_ID} {
         position: fixed;
@@ -203,46 +251,108 @@
     customEl.textContent = settings.customCssEnabled ? (customCss || '') : '';
   }
 
+  function isFontIconElement(el) {
+    if (!el || !el.classList) return false;
+    return (
+      el.classList.contains('google-symbols') ||
+      el.classList.contains('material-symbols-outlined') ||
+      el.classList.contains('material-symbols-rounded') ||
+      el.classList.contains('material-icons')
+    );
+  }
+
   function shouldSkipNode(node) {
     const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
     if (!el) return true;
-    if (SKIP_TAGS.has(el.tagName)) return true;
-    if (el.closest(SKIP_SELECTOR)) return true;
+    if (SKIP_TAGS.has(el.tagName) || isFontIconElement(el)) return true;
+    if (el.isContentEditable || el.getAttribute?.('contenteditable') === 'true' || el.getAttribute?.('role') === 'textbox') {
+      return true;
+    }
+    if (el.closest?.(ALLOW_OVERRIDE_SELECTOR)) return false;
+    if (el.closest?.('[data-testid="project-header"], button[data-project-card="true"]')) return true;
+    if (el.closest?.(PROTECTED_CONTAINER_SELECTOR)) return true;
     return false;
   }
 
   const DYNAMIC_ZH_RULES = [
     [/^(\d+)\s+files?\s+changed$/i, (_, n) => `${n} 个文件变更`],
-    [/^(\d+)\s*s\s+ago$/i, (_, n) => `${n} 秒前`],
-    [/^(\d+)\s*m\s+ago$/i, (_, n) => `${n} 分钟前`],
-    [/^(\d+)\s*h\s+ago$/i, (_, n) => `${n} 小时前`],
-    [/^(\d+)\s*d\s+ago$/i, (_, n) => `${n} 天前`],
-    [/^(\d+)\s*w\s+ago$/i, (_, n) => `${n} 周前`],
-    [/^Thought for (\d+)\s*s(?:ec(?:ond)?s?)?$/i, (_, n) => `思考了 ${n} 秒`],
-    [/^Thought for (\d+)\s*m(?:in(?:ute)?s?)?$/i, (_, n) => `思考了 ${n} 分钟`],
+    [/^(\d+)\s+lines?(?:\s+changed)?$/i, (_, n) => `${n} 行`],
+    [/^(\d+)\s*s(?:ec(?:ond)?s?)?\s+ago$/i, (_, n) => `${n} 秒前`],
+    [/^(\d+)\s*m(?:in(?:ute)?s?)?\s+ago$/i, (_, n) => `${n} 分钟前`],
+    [/^(\d+)\s*h(?:(?:ou)?rs?)?\s+ago$/i, (_, n) => `${n} 小时前`],
+    [/^(\d+)\s*d(?:ays?)?\s+ago$/i, (_, n) => `${n} 天前`],
+    [/^(\d+)\s*w(?:eeks?)?\s+ago$/i, (_, n) => `${n} 周前`],
+    [/^(\d+)\s*mo(?:nths?)?\s+ago$/i, (_, n) => `${n} 个月前`],
+    [/^just now$/i, () => '刚刚'],
+    [/^Resets in\s+(.+)$/i, (_, d) => `${formatDurationCn(d)}后重置`],
+    [/^Thought for\s+(.+)$/i, (_, d) => `思考了 ${formatDurationCn(d)}`],
+    [/^Worked for\s+(.+)$/i, (_, d) => `用时 ${formatDurationCn(d)}`],
+    [/^Step\s+(\d+)\s+of\s+(\d+)$/i, (_, a, b) => `第 ${a} / ${b} 步`],
+    [/^Showing\s+(\d+)\s+of\s+(\d+)$/i, (_, a, b) => `显示 ${a} / ${b}`],
     [/^(\d+)\s+steps?$/i, (_, n) => `${n} 个步骤`],
     [/^(\d+)\s+tasks?\s+done$/i, (_, n) => `已完成 ${n} 项任务`],
-    [/^Edited (\d+) files?$/i, (_, n) => `已编辑 ${n} 个文件`],
-    [/^Read (\d+) files?$/i, (_, n) => `已读取 ${n} 个文件`],
-    [/^Ran (\d+) commands?$/i, (_, n) => `已运行 ${n} 条命令`],
-    [/^Searched (\d+) times?$/i, (_, n) => `已搜索 ${n} 次`],
+    [/^(\d+)\s+tools?\s+used$/i, (_, n) => `调用了 ${n} 个工具`],
+    [/^Edited\s+(\d+)\s+files?$/i, (_, n) => `已编辑 ${n} 个文件`],
+    [/^Read\s+(\d+)\s+files?$/i, (_, n) => `已读取 ${n} 个文件`],
+    [/^Ran\s+(\d+)\s+commands?$/i, (_, n) => `已运行 ${n} 条命令`],
+    [/^Searched\s+(\d+)\s+times?$/i, (_, n) => `已搜索 ${n} 次`],
     [/^(\d+)\s+results?$/i, (_, n) => `${n} 条结果`],
-    [/^(\d+)\s+changes?$/i, (_, n) => `${n} 处变更`]
+    [/^(\d+)\s+matches?$/i, (_, n) => `${n} 处匹配`],
+    [/^(\d+)\s+changes?$/i, (_, n) => `${n} 处变更`],
+    [/^(\d+)\s+conversations?$/i, (_, n) => `${n} 个会话`],
+    [/^(\d+)\s+projects?$/i, (_, n) => `${n} 个项目`],
+    [/^(\d+)\s+plugins?$/i, (_, n) => `${n} 个插件`],
+    [/^(\d+)\s+skills?$/i, (_, n) => `${n} 个技能`],
+    [/^(\d+)\s+selected$/i, (_, n) => `已选择 ${n} 项`],
+    [/^([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?$/, (_, mon, day, yr) => {
+      const m = ENGLISH_MONTHS[mon.toLowerCase()];
+      if (!m) return '';
+      return yr ? `${yr}年${m}月${day}日` : `${m}月${day}日`;
+    }]
   ];
 
   function lookupTranslation(trimmed) {
-    if (!trimmed) return '';
-    if (dict[trimmed]) return dict[trimmed];
-    const collapsed = trimmed.replace(/\s+/g, ' ');
-    if (collapsed !== trimmed && dict[collapsed]) return dict[collapsed];
-    const lang = currentState?.settings?.language || 'zh-CN';
-    if (lang === 'zh-CN' || lang === 'zh-TW') {
-      for (const [re, fmt] of DYNAMIC_ZH_RULES) {
-        const m = collapsed.match(re);
-        if (m) return fmt(...m);
+    if (!trimmed || trimmed.length > 500) return '';
+    if (!/[A-Za-z]/.test(trimmed)) return '';
+    if (transCache.has(trimmed)) return transCache.get(trimmed);
+
+    let result = dict[trimmed] || '';
+
+    if (!result) {
+      const collapsed = trimmed.replace(/\s+/g, ' ');
+      result = dict[collapsed] || lowerDict.get(collapsed.toLowerCase()) || '';
+
+      // Strip trailing punctuation (: / ... / …) and re-match
+      if (!result) {
+        const pm = collapsed.match(/^(.+?)(\s*(?::|：|\.\.\.|…))$/);
+        if (pm) {
+          const base = dict[pm[1]] || lowerDict.get(pm[1].toLowerCase());
+          if (base) {
+            const suffix = pm[2].includes(':') ? '：' : pm[2].includes('...') ? '…' : pm[2];
+            result = base + suffix;
+          }
+        }
+      }
+
+      if (!result) {
+        const lang = currentState?.settings?.language || 'zh-CN';
+        if (lang === 'zh-CN' || lang === 'zh-TW') {
+          for (const [re, fmt] of DYNAMIC_ZH_RULES) {
+            const m = collapsed.match(re);
+            if (m) {
+              const out = fmt(...m);
+              if (out) {
+                result = out;
+                break;
+              }
+            }
+          }
+        }
       }
     }
-    return '';
+
+    cacheSet(trimmed, result);
+    return result;
   }
 
   function translateTextNode(node) {
@@ -256,9 +366,8 @@
 
     const translated = lookupTranslation(trimmed);
     if (translated) {
-      const lead = raw.slice(0, raw.indexOf(trimmed));
-      const trail = raw.slice(raw.indexOf(trimmed) + trimmed.length);
-      const next = lead + translated + trail;
+      const idx = raw.indexOf(trimmed);
+      const next = idx === -1 ? translated : (raw.slice(0, idx) + translated + raw.slice(idx + trimmed.length));
       if (node.nodeValue !== next) node.nodeValue = next;
     } else if (node.nodeValue !== raw) {
       node.nodeValue = raw;
@@ -278,7 +387,7 @@
     }
   }
 
-  function translateTree(root, maxNodes = 2500) {
+  function translateTree(root, maxNodes = 3500) {
     if (!root || !currentState?.settings?.enabled) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let node;
@@ -291,7 +400,7 @@
       let attrCount = 0;
       for (const el of root.querySelectorAll('[placeholder],[title],[aria-label]')) {
         translateElementAttributes(el);
-        if (++attrCount >= 400) break;
+        if (++attrCount >= 500) break;
       }
     }
   }
@@ -315,13 +424,13 @@
         pendingRoots.clear();
         return;
       }
-      const batch = Array.from(pendingRoots).slice(0, 60);
+      const batch = Array.from(pendingRoots).slice(0, 80);
       pendingRoots.clear();
       withObserverPaused(() => {
         for (const node of batch) {
           if (!node?.isConnected) continue;
           if (node.nodeType === Node.TEXT_NODE) translateTextNode(node);
-          else if (node.nodeType === Node.ELEMENT_NODE) translateTree(node, 400);
+          else if (node.nodeType === Node.ELEMENT_NODE) translateTree(node, 500);
         }
       });
     }, 120);
@@ -396,7 +505,7 @@
     const settings = currentState?.settings;
     let hud = document.getElementById(HUD_ID);
 
-    if (!settings?.enabled || (!settings.contextRing && !settings.speedStats && !settings.dualQuotaRing)) {
+    if (!currentState.showHud || !settings?.enabled || (!settings.contextRing && !settings.speedStats && !settings.dualQuotaRing)) {
       if (hud) hud.remove();
       return;
     }
@@ -407,7 +516,7 @@
       hud.setAttribute('data-yueyan-hud', '1');
       document.body.appendChild(hud);
       document.addEventListener('click', ev => {
-        if (!hud.contains(ev.target)) {
+        if (hud && !hud.contains(ev.target) && activePopover) {
           activePopover = '';
           renderHud();
         }
@@ -483,11 +592,12 @@
     if (!cfg || typeof cfg !== 'object') return;
     currentState.settings = cfg.settings;
     currentState.customCss = cfg.customCss || '';
-    dict = cfg.dictionary || {};
+    currentState.showHud = cfg.showHud !== false;
+    rebuildDictionary(cfg.dictionary);
     applyAppearance(cfg.settings, cfg.customCss);
     if (cfg.settings?.enabled) {
       startI18nObserver();
-      withObserverPaused(() => translateTree(document.body, 3000));
+      withObserverPaused(() => translateTree(document.body, 4000));
     } else if (observer) {
       observer.disconnect();
     }
@@ -507,5 +617,5 @@
     pendingRoots.clear();
   }
 
-  window.__YUEYAN_ENHANCE__ = { version: '1.3.0', applyConfig, applyMetrics, dispose };
+  window.__YUEYAN_ENHANCE__ = { version: '1.4.0', applyConfig, applyMetrics, dispose };
 })();

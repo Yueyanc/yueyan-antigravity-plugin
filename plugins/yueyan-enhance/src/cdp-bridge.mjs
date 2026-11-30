@@ -9,6 +9,7 @@ const CLIENT_SCRIPT_PATH = join(__dirname, 'client-inject.js');
 
 const HUB_TITLE_RE = /Antigravity/i;
 const HUB_PATH_RE = /^\/(?:c\/[a-zA-Z0-9_-]+|customizations|automations|settings)?(?:\/|$)/;
+const SWARM_TARGET_RE = /^plugin:\/\/swarm--swarm_board-/i;
 
 function isLoopbackPage(target) {
   try {
@@ -19,7 +20,12 @@ function isLoopbackPage(target) {
   }
 }
 
+function isSwarmTarget(target) {
+  return target?.type === 'iframe' && SWARM_TARGET_RE.test(target?.url || '');
+}
+
 function isAntigravityTarget(target) {
+  if (isSwarmTarget(target)) return true;
   if (!isLoopbackPage(target)) return false;
   try {
     const u = new URL(target.url);
@@ -184,7 +190,7 @@ export function startCdpBridge({ configStore, buildConfigPayload, buildMetricsPa
 
   async function pushConfigToClient(entry) {
     try {
-      const cfg = buildConfigPayload();
+      const cfg = { ...buildConfigPayload(), showHud: !entry.isSwarm };
       await entry.client.send('Runtime.evaluate', {
         expression: `window.__YUEYAN_ENHANCE__?.applyConfig?.(${JSON.stringify(cfg)})`,
         returnByValue: false
@@ -194,6 +200,7 @@ export function startCdpBridge({ configStore, buildConfigPayload, buildMetricsPa
   }
 
   async function pushMetricsToClient(entry) {
+    if (entry.isSwarm) return;
     try {
       const pathRes = await entry.client.send('Runtime.evaluate', {
         expression: 'location.pathname',
@@ -214,7 +221,7 @@ export function startCdpBridge({ configStore, buildConfigPayload, buildMetricsPa
     if (sessions.has(target.id) || !target.webSocketDebuggerUrl) return;
     try {
       const client = await connectWebSocketCdp(target.webSocketDebuggerUrl);
-      const entry = { client, configVersion: 0 };
+      const entry = { client, configVersion: 0, isSwarm: isSwarmTarget(target) };
       sessions.set(target.id, entry);
       everConnected = true;
       missingPortPolls = 0;
